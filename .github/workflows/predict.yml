@@ -1,0 +1,52 @@
+name: Predict gold
+
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: predict
+  cancel-in-progress: false
+
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load the saved record
+        run: |
+          mkdir -p "$RUNNER_TEMP/data"
+          code=0
+          git ls-remote --exit-code --heads origin data || code=$?
+          if [ "$code" = 0 ]; then
+            git fetch --depth 1 origin data
+            git show FETCH_HEAD:predictions.json > "$RUNNER_TEMP/data/predictions.json"
+          elif [ "$code" = 2 ]; then
+            echo "No record yet, starting a new one"
+          else
+            exit "$code"
+          fi
+
+      - name: Score and predict
+        run: node scripts/predict.mjs "$RUNNER_TEMP/data/predictions.json"
+
+      # The data branch holds one commit that is replaced each run, so the repo stays small.
+      - name: Save the record
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/data"
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add predictions.json
+          git commit -q -m "Update predictions"
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
