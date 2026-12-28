@@ -40,7 +40,7 @@ async function candles(tf) {
 }
 // Long history: one letter per candle, so 90 days of every setup stays small.
 // Letters a to l combine right/wrong/flat, in/out of range and live/late. A dot means no result.
-const DAYS = 90;
+const DAYS = 90, SEED_DAYS = 8;
 function note(S, e, ms) {
   const code = 'abcdefghijkl'[(e.r === 1 ? 0 : e.r === -1 ? 2 : 4) + (e.in ? 0 : 1) + (e.late ? 6 : 0)];
   const H = S.hist ??= { t0: e.t, s: '' };
@@ -67,6 +67,28 @@ for (const tf of Object.keys(MS)) {
       const S = state.setups[`${tf}|${h}`] ??= { live: zero(), late: zero(), e: [] };
       const m = walk(b, h, tf), trend = reading(b, m.atr);
       m.call = calls(m, trend);
+      // Once per setup: replay the last days so every period has something to show. Counted as late, never as live.
+      if (!S.seeded) {
+        const first = S.e.length ? S.e[0].t : Infinity, old = S.hist;
+        S.hist = undefined;
+        for (let i = Math.max(300, last - Math.ceil(SEED_DAYS * 864e5 / ms)); i + h <= last && b[i].t < first; i++) {
+          if (!m.call[i]) continue;
+          const side = m.call[i], L = levels(b[i].c, side, m.w80[i]), o = outcome(b, i, h, side, b[i].c, L.sl, L.tp), q = band(b[i].c, m.w80[i], m.p[i]), z = b[i + h].c;
+          const x = { t: b[i].t, r: o.r, in: z >= q.lo && z <= q.hi ? 1 : 0, late: 1 };
+          note(S, x, ms);
+          S.late.rn++; S.late.rin += x.in;
+          if (o.r) { S.late.n++; if (o.r === 1) S.late.ok++; if ((o.r === 1) === (side > 0)) S.late.up++; }
+        }
+        if (old) {
+          if (!S.hist) S.hist = old;
+          else for (let i = 0; i < old.s.length; i++) if (old.s[i] !== '.') {
+            const j = Math.round((old.t0 - S.hist.t0) / ms) + i;
+            S.hist.s = S.hist.s.padEnd(j, '.');
+            S.hist.s = S.hist.s.slice(0, j) + old.s[i] + S.hist.s.slice(j + 1);
+          }
+        }
+        S.seeded = 1;
+      }
       // New predictions. Candles skipped by a delayed run are added too, and flagged if the result was already known.
       const prev = S.e.length ? at.get(S.e.at(-1).t) : undefined;
       const from = prev === undefined ? last : Math.max(prev + 1, last - MAX_FILL);
