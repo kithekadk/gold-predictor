@@ -61,14 +61,13 @@ canvas{display:block;width:100%;touch-action:pan-y}#chart{height:380px}#eq{heigh
 <section><h2>Has it been right?</h2><dl id="stats" class="num"></dl><p class="mut" style="margin:10px 0 0">Counts BUY and SELL calls only, not WAIT. Every past forecast was made using only candles that had already closed. Trying many settings until one looks good will find lucky results.</p></section>
 </div>
 <section id="trs"><h2>Trend</h2><div id="tcall" style="font-size:22px;font-weight:650;line-height:1.25">Waiting for data</div><div id="tinfo" class="mut num" style="margin-top:4px"></div><div id="tsig" style="margin-top:10px"></div><h2 style="margin-top:14px">Full setup checklist</h2><div id="tck"></div></section>
-<section id="acc"><h2>How accurate has it been?</h2>
+<section id="acc"><h2>Live accuracy</h2>
 <div id="per" class="chips" role="group" aria-label="Period"></div>
 <div id="cust" class="ctl" hidden style="margin-top:10px"><label>From<input id="cf" type="datetime-local"></label><label>To<input id="ct" type="datetime-local"></label></div>
 <div style="display:flex;flex-wrap:wrap;gap:6px 28px;margin:14px 0 4px"><div><div class="mut" id="a1l"></div><div id="a1" class="big num"></div><div class="mut num" id="a1n"></div></div><div><div class="mut">All setups together</div><div id="a2" class="big num"></div><div class="mut num" id="a2n"></div></div></div>
 <p id="anote" class="mut" style="margin:6px 0 10px"></p>
-<label id="latel" style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:10px"><input id="late" type="checkbox" checked style="width:20px;min-height:20px;height:20px">Include replayed predictions: worked out afterwards, using only prices known at the time</label>
 <div class="scroll"><table class="num" id="ctab"></table></div>
-<p class="mut" style="margin:10px 0">Tap a row to switch the page to that setup. A period counts predictions whose result came in during it. Around 50% is a coin flip.<br><b>Right <span class="buy">✔</span></b>: take profit is hit before the stop loss, or time runs out with the price above the entry for a buy, or below it for a sell. Otherwise it is <b>wrong <span class="sell">✘</span></b>. WAIT is not counted.</p>
+<p class="mut" style="margin:10px 0">Live predictions only: each was saved as soon as its candle closed, before the result was known. Tap a row to switch the page to that setup. A period counts predictions whose result came in during it. Around 50% is a coin flip.<br><b>Right <span class="buy">✔</span></b>: take profit is hit before the stop loss, or time runs out with the price above the entry for a buy, or below it for a sell. Otherwise it is <b>wrong <span class="sell">✘</span></b>. WAIT is not counted.</p>
 <p id="recc" class="mut" style="margin:0 0 6px"></p><p id="cbest" class="mut" style="margin:0"></p><p id="cupd" class="mut" style="margin:6px 0 0"></p></section>
 <section id="cl" hidden><h2 id="clh"></h2><div class="scroll"><table class="num" id="clog"></table></div><p class="mut" style="margin:8px 0 0">Hit: the price reached that level before time ran out. Closed: time ran out first, so the final price decided. Lowest and highest reached are measured from entry until the prediction ended. Results are before the spread.</p></section>
 <section><h2>Live chart</h2><div class="wrap"><canvas id="chart" role="img" aria-label="Gold candlestick chart with forecast range"></canvas><div id="tip" class="num"></div></div>
@@ -413,36 +412,36 @@ let per=store.get('per',4),custom=store.get('custom',null);if(!PER[per])per=4;
 function span(){const w=PER[per][1],now=Date.now();if(w>0)return[now-w,now];if(!w)return[0,1/0];const a=Date.parse($('cf').value),b=Date.parse($('ct').value);return[a||0,b||now]}
 // Count finished predictions for one setup whose result arrived between a and b.
 function count(tf,h,a,b){
-  const o={n:0,ok:0,rn:0,rin:0,late:0},ms=MS[tf],end=ms*(h+1),add=(r,i,l)=>{if(l){o.late++;if(!$('late').checked)return}o.rn++;if(i)o.rin++;if(r){o.n++;if(r>0)o.ok++}};
+  const o={n:0,ok:0,rn:0,rin:0},ms=MS[tf],end=ms*(h+1),add=(r,i)=>{o.rn++;if(i)o.rin++;if(r){o.n++;if(r>0)o.ok++}};
   if(cloudOn()){const S=cloud.setups[tf+'|'+h],H=S&&S.hist,mine=new Map(((LOG[kf('paxg',tf,h)]||{}).e||[]).filter(x=>typeof x.r==='number').map(x=>[x.t,x]));if(b===1/0)b=Date.now();
-    const at=t=>{const i=H?Math.round((t-H.t0)/ms):-1,q=H&&i>=0&&i<H.s.length?H.s.charCodeAt(i)-97:-1;return q<0?-1:q};
-    if(H)for(let i=Math.min(H.s.length-1,Math.floor((b-end-H.t0)/ms));i>=0&&H.t0+i*ms+end>=a;i--){const q=H.s.charCodeAt(i)-97;if(q<0)continue;const l=q>5;if(l&&mine.has(H.t0+i*ms))continue;const z=q%6;add(z<2?1:z<4?-1:0,z%2===0,l)}
-    for(const x of mine.values()){const t=x.t+end,q=at(x.t);if(t>=a&&t<=b&&(q<0||q>5))add(x.r,x.in,0)}
+    const code=i=>{const q=H&&i>=0&&i<H.s.length?H.s.charCodeAt(i)-97:-1;return q>=0&&q<6?q:-1};
+    if(H)for(let i=Math.min(H.s.length-1,Math.floor((b-end-H.t0)/ms));i>=0&&H.t0+i*ms+end>=a;i--){const q=code(i);if(q>=0)add(q<2?1:q<4?-1:0,q%2===0)}
+    for(const x of mine.values()){const t=x.t+end;if(t>=a&&t<=b&&(!H||code(Math.round((x.t-H.t0)/ms))<0))add(x.r,x.in)}
     return o}
   const B=LOG[kf(cfg().src,tf,h)];if(!B)return o;if(b===1/0){const t=tally(B);return{...o,...t}}
-  for(const x of B.e)if(typeof x.r==='number'){const t=x.t+end;if(t>=a&&t<=b)add(x.r,x.in,0)}
+  for(const x of B.e)if(typeof x.r==='number'){const t=x.t+end;if(t>=a&&t<=b)add(x.r,x.in)}
   return o;
 }
 function renderCloud(){
-  const c=cfg(),on=cloudOn(),demo=c.src==='demo';$('cl').hidden=!on;$('lsec').hidden=!!on;$('acc').hidden=demo;$('latel').style.display=on?'flex':'none';if(demo)return;
+  const c=cfg(),on=cloudOn(),demo=c.src==='demo';$('cl').hidden=!on;$('lsec').hidden=!!on;$('acc').hidden=demo;if(demo)return;
   $('per').innerHTML=PER.map((x,i)=>`<button type="button" data-i="${i}" aria-pressed="${i===per}">${x[0]}</button>`).join('');$('cust').hidden=PER[per][1]!==-1;
-  const[a,b]=span(),R=Object.keys(MS).flatMap(tf=>HS.map(h=>({tf,h,...count(tf,h,a,b),S:on?cloud.setups[tf+'|'+h]:null}))),me=R.find(x=>x.tf===c.tf&&x.h===c.h),T=R.reduce((s,x)=>({n:s.n+x.n,ok:s.ok+x.ok,late:s.late+x.late}),{n:0,ok:0,late:0});
+  const[a,b]=span(),R=Object.keys(MS).flatMap(tf=>HS.map(h=>({tf,h,...count(tf,h,a,b),S:on?cloud.setups[tf+'|'+h]:null}))),me=R.find(x=>x.tf===c.tf&&x.h===c.h),T=R.reduce((s,x)=>({n:s.n+x.n,ok:s.ok+x.ok}),{n:0,ok:0});
   const put=(id,x)=>{$(id).textContent=x.n?pc(x.ok/x.n):'No results';$(id+'n').textContent=x.n?`${x.ok.toLocaleString()} of ${x.n.toLocaleString()} right`:''};
   $('a1l').textContent=`${c.tf} candles, ${c.h} ahead`;put('a1',me);put('a2',T);
   const bad=PER[per][1]===-1&&b<=a,soon=(MS[c.tf]*(c.h+1));
-  $('anote').textContent=bad?'The end must be after the start.':!me.n&&!T.n?(T.late&&!$('late').checked?`${T.late.toLocaleString()} replayed predictions finished in this period. Tick the box below to count them.`:'Nothing has finished in this period yet.'):!me.n&&b-a<MS[c.tf]?`${c.tf} candles finish less often than this period. Choose a longer one.`:(me.n&&me.n/me.h<30?'Too few results for this setup to mean much yet. ':'')+(on&&$('late').checked&&T.late?`Includes ${T.late.toLocaleString()} replayed predictions. Only the rest were made before the result was known.`:'');
-  const cand=R.filter(x=>x.n/x.h>=30).sort((p,q)=>q.ok/q.n-p.ok/p.n),best=cand[0];
-  $('ctab').innerHTML=`<tr><th>Candle</th><th>Ahead</th><th>Right</th><th>Scored</th><th>In range</th>${on?'<th>Replayed</th><th>History test</th>':''}</tr>`+R.map(x=>`<tr data-tf="${x.tf}" data-h="${x.h}" style="cursor:pointer${x===me?';background:var(--cone);font-weight:650':''}"><td><button type="button" class="pickb">${x.tf}</button></td><td>${x.h}</td><td>${x===best?'★ ':''}${x.n?pc(x.ok/x.n):'-'}</td><td>${x.n}</td><td>${x.rn?pc(x.rin/x.rn):'-'}</td>${on?`<td>${x.late}</td><td>${x.S?.test?pc(x.S.test.acc):''}</td>`:''}</tr>`).join('');
+  $('anote').textContent=bad?'The end must be after the start.':!me.n&&!T.n?'No live prediction has finished in this period yet.':!me.n&&b-a<MS[c.tf]?`${c.tf} candles finish less often than this period. Choose a longer one.`:me.n/me.h<30?'Too few live results for this setup to mean much yet.':'';
+  const cand=R.filter(x=>x.n/x.h>=30).sort((p,q)=>q.ok/q.n-p.ok/p.n),best=cand[0]&&cand[0].ok/cand[0].n>.5?cand[0]:null;
+  $('ctab').innerHTML=`<tr><th>Candle</th><th>Ahead</th><th>Right</th><th>Scored</th><th>In range</th></tr>`+R.map(x=>`<tr data-tf="${x.tf}" data-h="${x.h}" style="cursor:pointer${x===me?';background:var(--cone);font-weight:650':''}"><td><button type="button" class="pickb">${x.tf}</button></td><td>${x.h}</td><td>${x===best?'★ ':''}${x.n?pc(x.ok/x.n):'-'}</td><td>${x.n}</td><td>${x.rn?pc(x.rin/x.rn):'-'}</td></tr>`).join('');
   let t='';if(best){const q=wil(best.ok/best.n,best.n/best.h,1.96);t=`★ Most accurate in this period: ${best.tf}, ${best.h} ahead, at ${pc(best.ok/best.n)}. Allowing for luck, its true rate could be ${pc(q[0])} to ${pc(q[1])}. `}
   if(on){const w=R.filter(x=>{const L=x.S?.live;return L&&L.n>=100&&wil(L.ok/L.n,L.n/x.h,2.94)[0]>Math.max(L.up/L.n,1-L.up/L.n)}).map(x=>x.tf+' '+x.h);t+=w.length?`Beating luck over all live results: ${w.join(', ')}.`:'No setup has beaten luck over all live results yet.'}
   $('cbest').textContent=t;
   if(!on){$('cupd').textContent=CLOUD&&c.src==='paxg'?'The 24/7 record is not available yet. Check the Actions tab on GitHub. Showing predictions made by this browser.':'';return}
   const m=Math.round((Date.now()-cloud.updated)/6e4);$('cupd').textContent=`Running since ${new Date(cloud.started).toLocaleDateString()}. Last run ${m<1?'just now':m<120?m+' min ago':Math.round(m/60)+' hours ago'}.`+(m>180?' That is long. Check the Actions tab on GitHub.':'');
-  const M=new Map(((LOG[kf('paxg',c.tf,c.h)]||{}).e||[]).map(x=>[x.t,x]));for(const x of(cloud.setups[c.tf+'|'+c.h]||{e:[]}).e)if(!x.late||!M.has(x.t))M.set(x.t,x);const E=[...M.values()].sort((x,y)=>x.t-y.t);$('clh').textContent=`Latest: ${c.tf} candles, ${c.h} ahead`;
+  const M=new Map(((LOG[kf('paxg',c.tf,c.h)]||{}).e||[]).map(x=>[x.t,x]));for(const x of(cloud.setups[c.tf+'|'+c.h]||{e:[]}).e)if(!x.late)M.set(x.t,x);const E=[...M.values()].sort((x,y)=>x.t-y.t);$('clh').textContent=`Latest: ${c.tf} candles, ${c.h} ahead`;
   $('clog').innerHTML=listRows(E,c,12);
 }
 $('per').onclick=e=>{const i=e.target.dataset.i;if(i===undefined)return;per=+i;store.set('per',per);if(PER[per][1]===-1&&!$('cf').value){const f=t=>new Date(t-new Date(t).getTimezoneOffset()*6e4).toISOString().slice(0,16);$('cf').value=f(Date.now()-864e5);$('ct').value=f(Date.now())}renderCloud();$('per').children[per].focus()};
-for(const i of['cf','ct','late'])$(i).onchange=()=>{store.set('custom',[$('cf').value,$('ct').value]);store.set('late',$('late').checked);renderCloud()};$('late').checked=store.get('late',true);if(custom){$('cf').value=custom[0];$('ct').value=custom[1]}
+for(const i of['cf','ct'])$(i).onchange=()=>{store.set('custom',[$('cf').value,$('ct').value]);renderCloud()};if(custom){$('cf').value=custom[0];$('ct').value=custom[1]}
 $('ctab').onclick=e=>{const t=e.target.closest('tr[data-tf]');if(!t)return;const same=$('tf').value===t.dataset.tf;$('tf').value=t.dataset.tf;$('h').value=t.dataset.h;store.set('cfg',cfg());if(same)update(true);else start();renderCloud()};
 function recLine(){
   const c=cfg();if(c.src==='demo')return $('rec').textContent='Demo prices are not saved.';
@@ -457,7 +456,7 @@ const ended=x=>x.why==='tp'?mark(1)+' Hit take profit':x.why==='sl'?mark(-1)+' H
 // One table for both the 24/7 record and predictions saved in this browser.
 function listRows(E,c,n){return'<tr><th>Candle</th><th>Call</th><th>Result</th><th>Entry price</th><th>Closing price</th><th>Stop loss</th><th>Take profit</th><th>Lowest reached</th><th>Highest reached</th></tr>'+E.slice(-n).reverse().map(x=>{const k=x.a??A(),g=v=>f2(v*k);
   if(x.r==='wait')return`<tr class="mut"><td>${when(x.t)}</td><td>WAIT</td><td>${x.p>=.5?'Leaned up':'Leaned down'}, ${x.tr?'trend '+(x.tr>0?'up':'down'):'no trend'}</td><td>${g(x.c)}</td>${'<td>-</td>'.repeat(5)}</tr>`;
-  return`<tr><td>${when(x.t)}</td><td>${side(x.p>=.5?1:-1,Math.max(x.p,1-x.p))}</td><td>${x.why?ended(x):x.r==='lost'?'not scored':'waiting'}${x.late?' (replayed)':''}</td><td>${g(x.c)}</td><td>${x.why?g(x.x):'due '+when(x.t+MS[c.tf]*(c.h+1))}</td><td>${g(x.sl)}</td><td>${g(x.tp)}</td><td>${x.mn?g(x.mn):'-'}</td><td>${x.mx?g(x.mx):'-'}</td></tr>`}).join('')}
+  return`<tr><td>${when(x.t)}</td><td>${side(x.p>=.5?1:-1,Math.max(x.p,1-x.p))}</td><td>${x.why?ended(x):x.r==='lost'?'not scored':'waiting'}</td><td>${g(x.c)}</td><td>${x.why?g(x.x):'due '+when(x.t+MS[c.tf]*(c.h+1))}</td><td>${g(x.sl)}</td><td>${g(x.tp)}</td><td>${x.mn?g(x.mn):'-'}</td><td>${x.mx?g(x.mx):'-'}</td></tr>`}).join('')}
 const row=(a,b)=>`<dt>${a}</dt><dd>${b}</dd>`;
 function posLine(px){const o=S.bot.open;$('pos').textContent=o?`Open paper ${o.s>0?'buy':'sell'} from $${f2(o.en*A())}, stop loss $${f2(o.stop*A())}, take profit $${f2(o.tp*A())}, now ${usd(o.s*(px-o.en*A())-cfg().cost)}/oz after cost`:S.bot.pend?`New paper ${S.bot.pend>0?'buy':'sell'} at the current candle's open`:'No open trade. Waiting for a strong enough call that agrees with the trend.'}
 function renderTrend(){

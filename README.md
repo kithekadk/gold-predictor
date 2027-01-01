@@ -18,9 +18,7 @@ If the run fails while saving, go to **Settings > Actions > General > Workflow p
 ## Reading the results
 
 - **BUY / SELL / WAIT**: a call is made only when the forecast and the trend point the same way. Otherwise it is WAIT, which is saved but not scored.
-- **Live**: made before the result was known. This is the fair test.
-- **Replayed**: worked out after the result was known, using only prices known at the time. This covers delayed GitHub runs and the 8 days before the first run.
-- **History test**: the same model run over past candles.
+- **Live only**: a prediction is saved for the candle that has just closed. Candles missed between runs are never filled in.
 
 GitHub can delay or skip scheduled runs, and it switches schedules off in public repositories after 60 days without activity. Re-enable it from the Actions tab.
 

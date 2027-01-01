@@ -11,7 +11,7 @@ if (!core) throw new Error('Model not found in index.html');
 const { walk, band, score, levels, outcome, reading, reach, calls } = new Function(core + ';return{walk,band,score,levels,outcome,reading,reach,calls}')();
 
 const MS = { '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5 };
-const HS = [1, 4, 12], BARS = 9000, KEEP = 200, MAX_FILL = 600;
+const HS = [1, 4, 12], BARS = 9000, KEEP = 200;
 const REST = 'https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT';
 const r2 = x => Math.round(x * 100) / 100, r4 = x => Math.round(x * 1e4) / 1e4;
 
@@ -39,10 +39,10 @@ async function candles(tf) {
   return all.filter(b => b.t + MS[tf] <= now).slice(-BARS);
 }
 // Long history: one letter per candle, so 90 days of every setup stays small.
-// Letters a to l combine right/wrong/flat, in/out of range and live/late. A dot means no result.
-const DAYS = 90, SEED_DAYS = 8;
+// Letters a to f combine right/wrong/flat and in/out of range. A dot means no result.
+const DAYS = 90;
 function note(S, e, ms) {
-  const code = 'abcdefghijkl'[(e.r === 1 ? 0 : e.r === -1 ? 2 : 4) + (e.in ? 0 : 1) + (e.late ? 6 : 0)];
+  const code = 'abcdef'[(e.r === 1 ? 0 : e.r === -1 ? 2 : 4) + (e.in ? 0 : 1)];
   const H = S.hist ??= { t0: e.t, s: '' };
   const i = Math.round((e.t - H.t0) / ms);
   if (i < 0) return;
@@ -64,39 +64,22 @@ for (const tf of Object.keys(MS)) {
     if (b.length < 400) throw new Error('only ' + b.length + ' candles');
     const at = new Map(b.map((x, i) => [x.t, i])), last = b.length - 1;
     for (const h of HS) {
-      const S = state.setups[`${tf}|${h}`] ??= { live: zero(), late: zero(), e: [] };
+      const S = state.setups[`${tf}|${h}`] ??= { live: zero(), e: [], liveOnly: 1 };
       const m = walk(b, h, tf), trend = reading(b, m.atr);
       m.call = calls(m, trend);
-      // Once per setup: replay the last days so every period has something to show. Counted as late, never as live.
-      if (!S.seeded) {
-        const first = S.e.length ? S.e[0].t : Infinity, old = S.hist;
-        S.hist = undefined;
-        for (let i = Math.max(300, last - Math.ceil(SEED_DAYS * 864e5 / ms)); i + h <= last && b[i].t < first; i++) {
-          if (!m.call[i]) continue;
-          const side = m.call[i], L = levels(b[i].c, side, m.w80[i]), o = outcome(b, i, h, side, b[i].c, L.sl, L.tp), q = band(b[i].c, m.w80[i], m.p[i]), z = b[i + h].c;
-          const x = { t: b[i].t, r: o.r, in: z >= q.lo && z <= q.hi ? 1 : 0, late: 1 };
-          note(S, x, ms);
-          S.late.rn++; S.late.rin += x.in;
-          if (o.r) { S.late.n++; if (o.r === 1) S.late.ok++; if ((o.r === 1) === (side > 0)) S.late.up++; }
-        }
-        if (old) {
-          if (!S.hist) S.hist = old;
-          else for (let i = 0; i < old.s.length; i++) if (old.s[i] !== '.') {
-            const j = Math.round((old.t0 - S.hist.t0) / ms) + i;
-            S.hist.s = S.hist.s.padEnd(j, '.');
-            S.hist.s = S.hist.s.slice(0, j) + old.s[i] + S.hist.s.slice(j + 1);
-          }
-        }
-        S.seeded = 1;
+      // One-time clean-up: keep only calls made while their candle was the newest one, then score them again.
+      if (!S.liveOnly) {
+        S.e = S.e.filter(e => !e.late && e.made < e.t + 2 * ms);
+        for (const e of S.e) if (e.r !== 'wait') { e.r = null; for (const k of ['why', 'x', 'z', 'in', 'f', 'mn', 'mx']) delete e[k]; }
+        S.live = zero();
+        for (const k of ['late', 'hist', 'seeded', 'wt', 'at']) delete S[k];
+        S.liveOnly = 1;
       }
-      // New predictions. Candles skipped by a delayed run are added too, and flagged if the result was already known.
-      const prev = S.e.length ? at.get(S.e.at(-1).t) : undefined;
-      const from = prev === undefined ? last : Math.max(prev + 1, last - MAX_FILL);
-      for (let i = from; i <= last; i++) {
-        const q = band(b[i].c, m.w80[i], m.p[i]), L = levels(b[i].c, m.p[i] >= .5 ? 1 : -1, m.w80[i]), made = Date.now();
-        const e = { t: b[i].t, made, p: r4(m.p[i]), c: b[i].c, sl: r2(L.sl), tp: r2(L.tp), tr: trend[i].st, lo: r2(q.lo), hi: r2(q.hi), r: m.call[i] ? null : 'wait' };
-        if (made >= b[i].t + ms * (h + 1)) e.late = 1;
-        S.e.push(e);
+      // Live predictions only: one for the candle that has just closed. Candles missed between runs are never filled in.
+      const made = Date.now(), x = b[last];
+      if (made < x.t + 2 * ms && !S.e.some(e => e.t === x.t)) {
+        const side = m.p[last] >= .5 ? 1 : -1, q = band(x.c, m.w80[last], m.p[last]), L = levels(x.c, side, m.w80[last]);
+        S.e.push({ t: x.t, made, p: r4(m.p[last]), c: x.c, sl: r2(L.sl), tp: r2(L.tp), tr: trend[last].st, lo: r2(q.lo), hi: r2(q.hi), r: m.call[last] ? null : 'wait' });
       }
       for (const e of S.e) {
         if (e.r !== null) continue;
@@ -111,7 +94,7 @@ for (const tf of Object.keys(MS)) {
         if (span) { e.mn = r2(span[0]); e.mx = r2(span[1]); }
         const z = b[i + h];
         if (!z) continue;
-        const T = e.late ? S.late : S.live;
+        const T = S.live;
         e.z = z.c; e.in = z.c >= e.lo && z.c <= e.hi ? 1 : 0;
         e.r = e.f; delete e.f;
         note(S, e, ms);
