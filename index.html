@@ -37,6 +37,7 @@ canvas{display:block;width:100%;touch-action:pan-y}#chart{height:380px}#eq{heigh
 #msg{display:none;border-color:var(--dn)}#msg button{margin-top:8px}
 .pickb{background:none;color:inherit;border:0;padding:4px 0;min-height:32px;text-decoration:underline;font-weight:inherit}
 .buy{color:var(--up);font-weight:600}.sell{color:var(--dn);font-weight:600}
+.quiet{background:var(--bg);color:var(--ink)}button:disabled{opacity:.55;cursor:default}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{background:var(--bg);color:var(--ink);border:1px solid var(--line);padding:6px 12px;min-height:40px}.chips button[aria-pressed=true]{background:var(--btn);color:var(--btnink)}.big{font-size:30px;font-weight:650;line-height:1.2}
 </style>
 </head>
@@ -68,7 +69,11 @@ canvas{display:block;width:100%;touch-action:pan-y}#chart{height:380px}#eq{heigh
 <p id="anote" class="mut" style="margin:6px 0 10px"></p>
 <div class="scroll"><table class="num" id="ctab"></table></div>
 <p class="mut" style="margin:10px 0">Live predictions only: each was saved as soon as its candle closed, before the result was known. Tap a row to switch the page to that setup. A period counts predictions whose result came in during it. Around 50% is a coin flip.<br><b>Right <span class="buy">✔</span></b>: take profit is hit before the stop loss, or time runs out with the price above the entry for a buy, or below it for a sell. Otherwise it is <b>wrong <span class="sell">✘</span></b>. WAIT is not counted.</p>
-<p id="recc" class="mut" style="margin:0 0 6px"></p><p id="cbest" class="mut" style="margin:0"></p><p id="cupd" class="mut" style="margin:6px 0 0"></p></section>
+<p id="recc" class="mut" style="margin:0 0 6px"></p><p id="cbest" class="mut" style="margin:0"></p><p id="cupd" class="mut" style="margin:6px 0 0"></p>
+<div id="runbox" hidden style="margin-top:12px"><div style="display:flex;flex-wrap:wrap;gap:8px"><button id="runb" type="button">Run now</button><button id="runset" type="button" class="quiet" aria-expanded="false">One-tap setup</button></div>
+<p id="runmsg" role="status" class="mut" style="margin:8px 0 0"></p>
+<form id="runform" hidden style="margin-top:8px"><label class="mut" for="runkey">GitHub token for this repo only, with Actions set to read and write. It is saved in this browser and sent only to GitHub. Do not do this on a shared device.</label>
+<div style="display:flex;gap:8px;margin-top:6px"><input id="runkey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste token" style="flex:1;min-width:0"><button>Save</button></div><button id="runforget" type="button" class="quiet" style="margin-top:8px">Forget token</button></form></div></section>
 <section id="cl" hidden><h2 id="clh"></h2><div class="scroll"><table class="num" id="clog"></table></div><p class="mut" style="margin:8px 0 0">Hit: the price reached that level before time ran out. Closed: time ran out first, so the final price decided. Lowest and highest reached are measured from entry until the prediction ended. Results are before the spread.</p></section>
 <section><h2>Live chart</h2><div class="wrap"><canvas id="chart" role="img" aria-label="Gold candlestick chart with forecast range"></canvas><div id="tip" class="num"></div></div>
  <div class="key"><span><b style="background:var(--up)"></b>Up candle</span><span><b style="background:var(--dn)"></b>Down candle</span><span><b style="background:var(--cone);outline:1px solid var(--acc)"></b>80% forecast range</span><span><b style="background:var(--acc);height:3px;vertical-align:middle"></b>21 average</span><span>▲ paper buy, ▼ paper sell</span><span>Past candles follow PAXG, lined up to spot gold. Times are your local time</span></div></section>
@@ -405,7 +410,7 @@ function renderLog(){
 const HOST=location.hostname.match(/^([\w-]+)\.github\.io$/i),CLOUD=HOST&&`https://raw.githubusercontent.com/${HOST[1]}/${location.pathname.split('/')[1]||HOST[0]}/data/predictions.json`;
 let cloud=null;
 const cloudOn=()=>cloud&&cfg().src==='paxg';
-async function loadCloud(){if(!CLOUD)return;try{const j=await getJSON(CLOUD);if(j&&j.setups)cloud=j}catch{}renderCloud();renderTrend()}
+async function loadCloud(){if(!CLOUD)return;try{const j=await getJSON(CLOUD);if(j&&j.setups&&!(cloud&&cloud.updated>j.updated))cloud=j}catch{}renderCloud();renderTrend()}
 function wil(acc,n,z){const d=1+z*z/n,c=(acc+z*z/(2*n))/d,w=z*Math.sqrt(acc*(1-acc)/n+z*z/(4*n*n))/d;return[c-w,c+w]}
 const PER=[['30 min',18e5],['1 hour',36e5],['4 hours',144e5],['8 hours',288e5],['1 day',864e5],['3 days',2592e5],['7 days',6048e5],['Custom',-1],['All',0]];
 let per=store.get('per',4),custom=store.get('custom',null);if(!PER[per])per=4;
@@ -442,6 +447,35 @@ function renderCloud(){
 }
 $('per').onclick=e=>{const i=e.target.dataset.i;if(i===undefined)return;per=+i;store.set('per',per);if(PER[per][1]===-1&&!$('cf').value){const f=t=>new Date(t-new Date(t).getTimezoneOffset()*6e4).toISOString().slice(0,16);$('cf').value=f(Date.now()-864e5);$('ct').value=f(Date.now())}renderCloud();$('per').children[per].focus()};
 for(const i of['cf','ct'])$(i).onchange=()=>{store.set('custom',[$('cf').value,$('ct').value]);renderCloud()};if(custom){$('cf').value=custom[0];$('ct').value=custom[1]}
+// Run now: starts the GitHub job. Without a saved token it opens GitHub's own run page instead.
+const REPO=HOST&&`${HOST[1]}/${location.pathname.split('/')[1]||HOST[0]}`,GH=`https://api.github.com/repos/${REPO}`,wait=ms=>new Promise(f=>setTimeout(f,ms));
+const runSay=t=>$('runmsg').textContent=t;
+function ghHead(extra){const k=store.get('ghkey','');return{Accept:'application/vnd.github+json',...(k?{Authorization:'Bearer '+k}:{}),...extra}}
+function runUI(){if(!REPO)return;$('runbox').hidden=false;const k=!!store.get('ghkey','');$('runset').textContent=k?'Token settings':'One-tap setup';$('runforget').hidden=!k}
+async function runNow(){
+  if(!store.get('ghkey','')){window.open(`https://github.com/${REPO}/actions/workflows/predict.yml`,'_blank','noopener');runSay('On the GitHub page, tap Run workflow, then the green button. Results show here within about 5 minutes.');return}
+  const b=$('runb'),t0=Date.now();b.disabled=true;runSay('Starting the job');
+  try{
+    const r=await fetch(GH+'/actions/workflows/predict.yml/dispatches',{method:'POST',headers:ghHead(),body:JSON.stringify({ref:'main'})});
+    if(!r.ok){runSay(r.status===401?'GitHub did not accept the token. It may have expired. Save a new one.':r.status===403||r.status===404?'The token cannot start this job. It needs access to this repo with Actions set to read and write.':`GitHub returned an error (${r.status}). Try again in a minute.`);if(r.status<500){$('runform').hidden=false;$('runset').setAttribute('aria-expanded','true')}return}
+    runSay('Job started. This usually takes under a minute.');
+    for(let i=0;i<36;i++){
+      await wait(5000);let run;
+      try{const q=await fetch(GH+'/actions/workflows/predict.yml/runs?event=workflow_dispatch&per_page=5',{headers:ghHead(),cache:'no-store'});if(!q.ok)continue;run=(await q.json()).workflow_runs.find(x=>Date.parse(x.created_at)>t0-60000)}catch{continue}
+      if(!run){runSay('Waiting for GitHub to pick it up');continue}
+      if(run.status!=='completed'){runSay(run.status==='in_progress'?'Predicting now':'Waiting in the queue');continue}
+      if(run.conclusion!=='success'){runSay('The job did not finish properly. Check the Actions tab on GitHub.');return}
+      try{const q=await fetch(GH+'/contents/predictions.json?ref=data',{headers:ghHead({Accept:'application/vnd.github.raw+json'}),cache:'no-store'});if(q.ok){const j=await q.json();if(j&&j.setups&&!(cloud&&cloud.updated>j.updated))cloud=j}}catch{}
+      renderCloud();renderTrend();runSay(cloud&&cloud.updated>t0?'Done. New predictions are added once per candle, so running again before the next candle closes only updates results.':'Done. Results show here within about 5 minutes.');return
+    }
+    runSay('Still running. Results will show here when it finishes.');
+  }catch{runSay('Could not reach GitHub. Check your connection.')}finally{b.disabled=false}
+}
+$('runb').onclick=runNow;
+$('runset').onclick=()=>{const f=$('runform');f.hidden=!f.hidden;$('runset').setAttribute('aria-expanded',String(!f.hidden));if(!f.hidden)$('runkey').focus()};
+$('runform').onsubmit=e=>{e.preventDefault();const k=$('runkey').value.trim();$('runkey').value='';if(!/^(github_pat_|gh[a-z]_)\w+$/.test(k))return runSay('That does not look like a GitHub token.');store.set('ghkey',k);$('runform').hidden=true;$('runset').setAttribute('aria-expanded','false');runUI();runSay(store.get('ghkey','')?'Token saved in this browser. Tap Run now.':'This browser is blocking storage, so the token could not be saved.')};
+$('runforget').onclick=()=>{try{localStorage.removeItem('goldp_ghkey')}catch{}runUI();$('runform').hidden=true;runSay('Token removed from this browser.')};
+runUI();
 $('ctab').onclick=e=>{const t=e.target.closest('tr[data-tf]');if(!t)return;const same=$('tf').value===t.dataset.tf;$('tf').value=t.dataset.tf;$('h').value=t.dataset.h;store.set('cfg',cfg());if(same)update(true);else start();renderCloud()};
 function recLine(){
   const c=cfg();if(c.src==='demo')return $('rec').textContent='Demo prices are not saved.';
