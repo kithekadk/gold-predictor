@@ -8,7 +8,7 @@ if (!out) throw new Error('Usage: node predict.mjs <predictions.json>');
 const html = readFileSync(fileURLToPath(new URL('../index.html', import.meta.url)), 'utf8');
 const core = html.split('/*CORE*/')[1]?.split('/*ENDCORE*/')[0];
 if (!core) throw new Error('Model not found in index.html');
-const { walk, band, score, levels, outcome, reading, reach, calls } = new Function(core + ';return{walk,band,score,levels,outcome,reading,reach,calls}')();
+const { walk, band, score, levels, outcome, reading, reach, calls, marketOpen, closedWhy, nextOpen, barOpen } = new Function(core + ';return{walk,band,score,levels,outcome,reading,reach,calls,marketOpen,closedWhy,nextOpen,barOpen}')();
 
 const MS = { '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5 };
 const HS = [1, 4, 12], BARS = 9000, KEEP = 200;
@@ -31,7 +31,7 @@ async function candles(tf) {
   let all = [], end = '';
   while (all.length < BARS) {
     const a = (await getJSON(`${REST}&interval=${tf}&limit=1000${end}`)).map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4] }));
-    all = a.concat(all);
+    all = a.filter(b => barOpen(b.t, tf)).concat(all);
     if (a.length < 1000) break;
     end = '&endTime=' + (a[0].t - 1);
   }
@@ -55,6 +55,8 @@ const zero = () => ({ n: 0, ok: 0, up: 0, rn: 0, rin: 0 });
 
 // A damaged file stops the run here, so a good record is never overwritten.
 const state = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : { version: 1, started: Date.now(), setups: {} };
+const open = marketOpen(Date.now());
+console.log(open ? 'Gold is trading' : `Gold is closed (${closedWhy(Date.now())}). No new predictions until ${new Date(nextOpen(Date.now())).toISOString()}`);
 let done = 0;
 const problems = [];
 
@@ -64,7 +66,7 @@ for (const tf of Object.keys(MS)) {
     if (b.length < 400) throw new Error('only ' + b.length + ' candles');
     const at = new Map(b.map((x, i) => [x.t, i])), last = b.length - 1;
     for (const h of HS) {
-      const S = state.setups[`${tf}|${h}`] ??= { live: zero(), e: [], liveOnly: 1 };
+      const S = state.setups[`${tf}|${h}`] ??= { live: zero(), e: [], liveOnly: 1, tradingOnly: 1 };
       const m = walk(b, h, tf), trend = reading(b, m.atr);
       m.call = calls(m, trend);
       // One-time clean-up: keep only calls made while their candle was the newest one, then score them again.
@@ -75,9 +77,17 @@ for (const tf of Object.keys(MS)) {
         for (const k of ['late', 'hist', 'seeded', 'wt', 'at']) delete S[k];
         S.liveOnly = 1;
       }
+      // One-time clean-up: drop predictions made while gold was closed and score the rest on trading candles only.
+      if (!S.tradingOnly) {
+        S.e = S.e.filter(e => barOpen(e.t, tf) && marketOpen(e.made));
+        for (const e of S.e) if (e.r !== 'wait') { e.r = null; for (const k of ['why', 'x', 'z', 'in', 'f', 'mn', 'mx']) delete e[k]; }
+        S.live = zero();
+        delete S.hist;
+        S.tradingOnly = 1;
+      }
       // Live predictions only: one for the candle that has just closed. Candles missed between runs are never filled in.
       const made = Date.now(), x = b[last];
-      if (made < x.t + 2 * ms && !S.e.some(e => e.t === x.t)) {
+      if (open && made < x.t + 2 * ms && !S.e.some(e => e.t === x.t)) {
         const side = m.p[last] >= .5 ? 1 : -1, q = band(x.c, m.w80[last], m.p[last]), L = levels(x.c, side, m.w80[last]);
         S.e.push({ t: x.t, made, p: r4(m.p[last]), c: x.c, sl: r2(L.sl), tp: r2(L.tp), tr: trend[last].st, lo: r2(q.lo), hi: r2(q.hi), r: m.call[last] ? null : 'wait' });
       }

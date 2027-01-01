@@ -47,6 +47,7 @@ canvas{display:block;width:100%;touch-action:pan-y}#chart{height:380px}#eq{heigh
  <div id="status" class="mut" role="status">Connecting</div>
 </section>
 <section id="msg" role="alert"><div id="msgt"></div><button id="demo">Open demo with simulated prices</button></section>
+<section id="mc" role="status" hidden style="background:var(--warnbg);color:var(--warn)"><div style="font-size:20px;font-weight:650">Market closed</div><div id="mcw"></div></section>
 <section class="ctl">
  <label>Price source<select id="src"><option value="paxg">Spot gold, automatic</option><option value="xau">XAU/USD, Twelve Data key</option><option value="demo">Demo, simulated</option></select></label>
  <label id="keyl" hidden>Twelve Data API key<input id="key" type="password" autocomplete="off" placeholder="Paste, then press Enter"></label>
@@ -57,7 +58,7 @@ canvas{display:block;width:100%;touch-action:pan-y}#chart{height:380px}#eq{heigh
 </section>
 <div class="two">
 <section><h2>Forecast</h2><div id="call">Waiting for data</div><div id="cwhy" style="margin-bottom:6px"></div><div id="rng" class="mut num"></div>
- <div class="bar"><i id="pb" style="width:50%"></i></div><div class="ends num"><span id="pu"></span><span id="pd"></span></div>
+ <div class="bar" id="pbw"><i id="pb" style="width:50%"></i></div><div class="ends num" id="pbe"><span id="pu"></span><span id="pd"></span></div>
  <div id="edge"></div></section>
 <section><h2>Has it been right?</h2><dl id="stats" class="num"></dl><p class="mut" style="margin:10px 0 0">Counts BUY and SELL calls only, not WAIT. Every past forecast was made using only candles that had already closed. Trying many settings until one looks good will find lucky results.</p></section>
 </div>
@@ -68,7 +69,7 @@ canvas{display:block;width:100%;touch-action:pan-y}#chart{height:380px}#eq{heigh
 <div style="display:flex;flex-wrap:wrap;gap:6px 28px;margin:14px 0 4px"><div><div class="mut" id="a1l"></div><div id="a1" class="big num"></div><div class="mut num" id="a1n"></div></div><div><div class="mut">All setups together</div><div id="a2" class="big num"></div><div class="mut num" id="a2n"></div></div></div>
 <p id="anote" class="mut" style="margin:6px 0 10px"></p>
 <div class="scroll"><table class="num" id="ctab"></table></div>
-<p class="mut" style="margin:10px 0">Live predictions only: each was saved as soon as its candle closed, before the result was known. Tap a row to switch the page to that setup. A period counts predictions whose result came in during it. Around 50% is a coin flip.<br><b>Right <span class="buy">✔</span></b>: take profit is hit before the stop loss, or time runs out with the price above the entry for a buy, or below it for a sell. Otherwise it is <b>wrong <span class="sell">✘</span></b>. WAIT is not counted.</p>
+<p class="mut" style="margin:10px 0">Live predictions only: each was saved as soon as its candle closed, before the result was known. Tap a row to switch the page to that setup. A period counts predictions whose result came in during it. Around 50% is a coin flip.<br><b>Right <span class="buy">✔</span></b>: take profit is hit before the stop loss, or time runs out with the price above the entry for a buy, or below it for a sell. Otherwise it is <b>wrong <span class="sell">✘</span></b>. WAIT is not counted. Nothing is predicted while gold is closed, and closed hours are skipped when counting candles ahead.</p>
 <p id="recc" class="mut" style="margin:0 0 6px"></p><p id="cbest" class="mut" style="margin:0"></p><p id="cupd" class="mut" style="margin:6px 0 0"></p>
 <div id="runbox" hidden style="margin-top:12px"><div style="display:flex;flex-wrap:wrap;gap:8px"><button id="runb" type="button">Run now</button><button id="runset" type="button" class="quiet" aria-expanded="false">One-tap setup</button></div>
 <p id="runmsg" role="status" class="mut" style="margin:8px 0 0"></p>
@@ -262,6 +263,42 @@ function setups(b,atr,R,tf,cost){
 function reach(b,i,j){let a=1e9,z=0;for(let k=i+1;k<=j&&k<b.length;k++){a=Math.min(a,b[k].l);z=Math.max(z,b[k].h)}return z?[a,z]:null}
 // 1 buy, -1 sell, 0 wait. Wait means the forecast and the trend disagree.
 function calls(m,R){return m.p.map((p,i)=>{if(p===null)return 0;const d=p>=.5?1:-1;return R[i].st===d?d:0})}
+// Gold trading hours, in New York time: Sunday 18:00 to Friday 17:00 with a break from 17:00 to 18:00 each day.
+// A session belongs to the date it ends on, so adding 6 hours to New York time gives the session's date.
+const DAY=864e5,HOUR=36e5,DST={},HOL={};
+function nyWall(t){
+  const y=new Date(t).getUTCFullYear();
+  if(!DST[y]){const a=new Date(Date.UTC(y,2,1)).getUTCDay(),b=new Date(Date.UTC(y,10,1)).getUTCDay();DST[y]=[Date.UTC(y,2,8+(7-a)%7,7),Date.UTC(y,10,1+(7-b)%7,6)]}
+  return t-(t>=DST[y][0]&&t<DST[y][1]?4:5)*HOUR;
+}
+// Holidays of a year: session date to [name, closing hour in New York], where 0 means closed all day.
+function holidays(y){
+  if(HOL[y])return HOL[y];
+  const m=new Map(),D=(mo,d)=>Date.UTC(y,mo,d),dow=t=>new Date(t).getUTCDay(),nth=(mo,w,n)=>{const f=dow(D(mo,1));return D(mo,1+(w-f+7)%7+(n-1)*7)},last=(mo,w)=>{const e=Date.UTC(y,mo+1,0);return e-((dow(e)-w+7)%7)*DAY},obs=t=>dow(t)===6?t-DAY:dow(t)===0?t+DAY:t;
+  const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,g=Math.floor((8*b+13)/25),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,q=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*q+114)/31),da=(h+l-7*q+114)%31+1;
+  m.set(nth(0,1,3),['Martin Luther King Jr. Day',14.5]);m.set(nth(1,1,3),["Presidents' Day",14.5]);m.set(last(4,1),['Memorial Day',14.5]);
+  m.set(obs(D(5,19)),['Juneteenth',13]);m.set(obs(D(6,4)),['US Independence Day',13]);m.set(nth(8,1,1),['Labor Day',14.5]);
+  const th=nth(10,4,4);m.set(th,['Thanksgiving',14.5]);m.set(th+DAY,['the day after Thanksgiving',13.5]);m.set(D(11,24),['Christmas Eve',13.5]);
+  m.set(Date.UTC(y,mo-1,da)-2*DAY,['Good Friday',0]);m.set(obs(D(11,25)),['Christmas',0]);
+  if(dow(D(0,1))!==6)m.set(obs(D(0,1)),["New Year's Day",0]);
+  return HOL[y]=m;
+}
+// Why gold is closed at time t, or an empty string when it is open.
+function closedWhy(t){
+  const s=nyWall(t)+6*HOUR,day=Math.floor(s/DAY)*DAY,w=new Date(day).getUTCDay();
+  if(w===6||w===0)return'Weekend';
+  const h=holidays(new Date(day).getUTCFullYear()).get(day),x=(s-day)/HOUR;
+  if(h&&!h[1])return h[0];if(h&&x>=h[1]+6)return h[0]+', early close';
+  return x>=23?'Daily one-hour break':'';
+}
+const marketOpen=t=>!closedWhy(t);
+function nextOpen(t){let x=Math.floor(t/18e5)*18e5;for(let i=0;i<700;i++){x+=18e5;if(marketOpen(x))return x}return x}
+// A candle counts when gold was open for at least half of it.
+function barOpen(t,tf){const ms=STEP[tf]*1e3,k=Math.max(1,Math.round(ms/18e5));let n=0;for(let i=0;i<k;i++)if(marketOpen(t+(i+.5)*ms/k))n++;return 2*n>=k}
+// When a prediction made on candle t ends: the close of the h-th trading candle after it.
+function dueAt(t,tf,h){const ms=STEP[tf]*1e3;let x=t;for(let k=0,i=0;k<h&&i<5000;i++){x+=ms;if(barOpen(x,tf))k++}return x+ms}
+// The newest trading candle that starts at or before t.
+function lastBar(t,tf){const ms=STEP[tf]*1e3;let x=Math.floor(t/ms)*ms;for(let i=0;i<5000&&!barOpen(x,tf);i++)x-=ms;return x}
 /*ENDCORE*/
 const $=i=>document.getElementById(i),MS={'5m':3e5,'15m':9e5,'1h':36e5,'4h':144e5,'1d':864e5};
 const TD={'5m':'5min','15m':'15min','1h':'1h','4h':'4h','1d':'1day'};
@@ -272,13 +309,11 @@ const cfg=()=>({src:$('src').value,tf:$('tf').value,h:+$('h').value,th:+$('th').
 const when=t=>new Date(t).toLocaleString([],cfg().tf==='1d'?{day:'numeric',month:'short'}:{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 // PAXG supplies the live candles. A free spot quote supplies the ratio that lines them up with XAU/USD.
 let adj=1,spot=null,spotAt=0,matched=false;
-const NY=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',hourCycle:'h23'});
-function marketOpen(t){const p=Object.fromEntries(NY.formatToParts(t).map(x=>[x.type,x.value])),h=+p.hour,d=p.weekday;return!(d==='Sat'||h===17||(d==='Fri'&&h>=17)||(d==='Sun'&&h<18))}
-function lastOpen(t){let x=Math.floor(t/36e5)*36e5;for(let i=0;i<100&&!marketOpen(x-1);i++)x-=36e5;return x}
+const shut=()=>cfg().src!=='demo'&&!marketOpen(Date.now());
 const A=()=>cfg().src==='paxg'?adj:1;
 // Tick stream: the gold perpetual's mid price, scaled so it agrees with the spot quote.
 let tk=null,tkAt=0,tkAdj=0,tws=null,tWait=1000,painted=0,paintT=null,spotBusy=false;
-const ticking=()=>tk&&tkAdj&&Date.now()-tkAt<8000;
+const ticking=()=>!shut()&&tk&&tkAdj&&Date.now()-tkAt<8000;
 function ticks_on(){
   const id=run;if(tws){tws.onclose=null;tws.close();tws=null}tk=null;tkAdj=0;if(cfg().src!=='paxg')return;
   let s;try{s=tws=new WebSocket('wss://fstream.binance.com/public/ws/xauusdt@bookTicker')}catch{return}
@@ -293,19 +328,20 @@ function paint(){if(!S.bars.length)return;painted=Date.now();showPrice();if(S.bo
 function showPrice(){
   const c=cfg(),l=S.bars.at(-1),P=px();$('price').textContent='$'+f2(P);
   const d=S.bars.findLast(b=>b.t<=l.t-864e5);if(d)$('chg').textContent=`${usd(P-d.c*A())} (${((P/(d.c*A())-1)*100).toFixed(2)}%) vs about 24h earlier`;
-  if(c.src==='paxg'){$('sym').textContent=matched?'Spot gold XAU/USD, per ounce':'Gold via PAXG token, matching to spot';if($('status').textContent.startsWith('Live'))status('Live'+liveNote())}
+  if(c.src==='paxg'){$('sym').textContent=matched?'Spot gold XAU/USD, per ounce':'Gold via PAXG token, matching to spot';if(/^(Live|Market closed)/.test($('status').textContent))setLive()}
 }
-const px=()=>{const l=S.bars.at(-1);if(cfg().src==='paxg'&&ticking())return tk*tkAdj;return cfg().src==='paxg'&&spot&&Date.now()-spotAt<45000&&marketOpen(Date.now())?spot:l.c*A()};
+const px=()=>{const l=S.bars.at(-1);if(shut())return cfg().src==='paxg'&&spot?spot:l.c*A();if(cfg().src==='paxg'&&ticking())return tk*tkAdj;return cfg().src==='paxg'&&spot&&Date.now()-spotAt<45000&&marketOpen(Date.now())?spot:l.c*A()};
 async function getSpot(){
   if(cfg().src!=='paxg'||!S.bars.length||spotBusy||document.hidden)return;if(ticking()&&Date.now()-spotAt<10000)return;const id=run;spotBusy=true;
   try{const j=await getJSON('https://api.gold-api.com/price/XAU'),p=+j.price;if(id!==run||!(p>0))return;
     const now=Date.now(),open=marketOpen(now);let ref=S.bars.at(-1).c;
-    // When spot is closed, compare its last price with PAXG at that same moment.
-    if(!open){if(matched)return;const t=lastOpen(now),b=S.bars.findLast(b=>b.t+MS[cfg().tf]<=t);if(b)ref=b.c}
+    // While gold is closed the last trading candle already ends at the close, so one comparison is enough.
+    if(!open&&matched)return;
     const q=p/ref;if(q<.95||q>1.05)return;spot=p;spotAt=now;if(open&&tk&&now-tkAt<3000)calTick();adj=matched?adj+.15*(q-adj):q;const first=!matched;matched=true;if(first){render();renderLog()}update();
   }catch{}finally{spotBusy=false}
 }
-const liveNote=()=>cfg().src!=='paxg'?'':ticking()?' '+new Date(tkAt).toLocaleTimeString()+(marketOpen(Date.now())?'':', spot closed'):!matched?', PAXG token price':!marketOpen(Date.now())?', spot closed, following PAXG':Date.now()-spotAt>45000?', estimated from PAXG':', spot price';
+const liveNote=()=>cfg().src!=='paxg'?'':ticking()?' '+new Date(tkAt).toLocaleTimeString():!matched?', PAXG token price':Date.now()-spotAt>45000?', estimated from PAXG':', spot price';
+const setLive=()=>status(shut()?'Market closed':'Live'+liveNote());
 const status=t=>$('status').textContent=t;
 function fail(t){$('msg').style.display='block';$('msgt').textContent=t;status('Not connected')}
 async function getJSON(u){const c=new AbortController(),t=setTimeout(()=>c.abort(),15000);try{const r=await fetch(u,{signal:c.signal}),j=await r.json();if(!r.ok)throw Error(j.message||j.msg||'HTTP '+r.status);return j}finally{clearTimeout(t)}}
@@ -318,7 +354,7 @@ async function loadXau(tf,size,end){
   if(!j.values)throw Error(j.message||'No data returned');
   return j.values.map(v=>({t:Date.parse(v.datetime.replace(' ','T')+(v.datetime.length>10?'Z':'T00:00:00Z')),o:+v.open,h:+v.high,l:+v.low,c:+v.close})).reverse();
 }
-function merge(nw){const m=new Map(S.bars.map(b=>[b.t,b]));for(const b of nw)m.set(b.t,b);S.bars=[...m.values()].sort((a,b)=>a.t-b.t).slice(-9500)}
+function merge(nw){const{src,tf}=cfg(),m=new Map(S.bars.map(b=>[b.t,b]));for(const b of nw)if(src==='demo'||barOpen(b.t,tf))m.set(b.t,b);S.bars=[...m.values()].sort((a,b)=>a.t-b.t).slice(-9500)}
 function gauss(){return Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(6.28318*Math.random())}
 function demoBars(tf){let c=4000,o=[],ms=MS[tf],t=Math.floor(Date.now()/ms)*ms-2500*ms,s=.0022*Math.sqrt(ms/36e5);for(let i=0;i<=2500;i++){let q=c,h=c,l=c;for(let k=0;k<8;k++){q*=Math.exp(gauss()*s/2.83);h=Math.max(h,q);l=Math.min(l,q)}o.push({t:t+i*ms,o:c,h,l,c:q});c=q}return o}
 async function start(){
@@ -329,7 +365,7 @@ async function start(){
   if(src==='xau'&&!store.get('key','')){$('price').textContent='Key needed';return status('Enter a free Twelve Data key above')}
   const every=(fn,ms)=>timers.push(setInterval(()=>{if(id===run)fn()},ms));
   try{
-    const b=src==='demo'?demoBars(tf):src==='xau'?await loadXauLong(tf):await loadPaxg(tf,9);
+    const b=src==='demo'?demoBars(tf):src==='xau'?await loadXauLong(tf):await loadPaxg(tf,12);
     if(id!==run)return;merge(b);update();getSpot();
   }catch(e){if(id===run){$('price').textContent='No data';fail(src==='paxg'?'Could not load prices from Binance ('+e.message+'). It may be blocked on this network, or this page is open inside an app preview. Open the downloaded file in Chrome or Safari.':'Twelve Data said: '+e.message)}return}
   every(update,5000);if(src==='paxg'){every(getSpot,2000);ticks_on()};
@@ -338,8 +374,8 @@ async function start(){
   else{
     let wait=1000,first=true;
     const conn=()=>{if(id!==run)return;const s=ws=new WebSocket('wss://data-stream.binance.vision/ws/paxgusdt@kline_'+tf);
-      s.onopen=async()=>{wait=1000;lastMsg=Date.now();status('Live'+liveNote());if(!first)try{const b=await loadPaxg(tf,1);if(id===run){merge(b);update()}}catch{}first=false};
-      s.onmessage=e=>{if(id!==run)return;const k=JSON.parse(e.data).k;if(!k)return;lastMsg=Date.now();status('Live'+liveNote());merge([{t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c}]);update()};
+      s.onopen=async()=>{wait=1000;lastMsg=Date.now();setLive();if(!first)try{const b=await loadPaxg(tf,1);if(id===run){merge(b);update()}}catch{}first=false};
+      s.onmessage=e=>{if(id!==run)return;const k=JSON.parse(e.data).k;if(!k)return;lastMsg=Date.now();setLive();merge([{t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c}]);update()};
       s.onclose=()=>{if(id!==run||ws!==s)return;status('Reconnecting');setTimeout(conn,wait);wait=Math.min(wait*2,30000)}};
     conn();every(()=>{if(ws&&ws.readyState===1&&Date.now()-lastMsg>90000){const o=ws;ws=null;o.close();conn()}},15000);
   }
@@ -347,7 +383,7 @@ async function start(){
 let sigKey='';
 function update(force){
   const c=cfg(),now=Date.now(),ms=MS[c.tf];if(!S.bars.length)return;
-  const cl=S.bars.filter(b=>b.t+ms<=now),k=[run,cl.length,cl.at(-1)?.t,cl.at(-1)?.c].join();
+  const cl=S.bars.filter(b=>b.t+ms<=now),k=[run,cl.length,cl.at(-1)?.t,cl.at(-1)?.c,shut()].join();
   if(force||k!==sigKey){sigKey=k;S.closed=cl;
     if(cl.length>WARM+50){S.m=walk(cl,c.h,c.tf);S.tr=reading(cl,S.m.atr);S.m.call=calls(S.m,S.tr);S.sc=score(cl,S.m,c.h);S.su=setups(cl,S.m.atr,S.tr,c.tf,c.cost);S.bot=paper(cl,S.m,c.h,c.th,c.cost);}
     render()}
@@ -371,7 +407,7 @@ function record(src,tf,cl){
       if(i===undefined){if(x.t<cl[0].t){x.r='lost';ch=true}continue}
       const sd=x.p>=.5?1:-1;if(!x.why){const o=outcome(cl,i,h,sd,x.c,x.sl,x.tp);if(o){x.why=o.why;x.x=r2(o.x);x.f=o.r;ch=true}}
       const e=cl[i+h];if(!e)continue;x.z=e.c;x.r=x.f;delete x.f;x.in=e.c>=x.lo&&e.c<=x.hi?1:0;ch=true}
-    if(Date.now()-(last.t+ms)<ms&&!B.e.some(x=>x.t===last.t)){
+    if(marketOpen(Date.now())&&Date.now()-(last.t+ms)<ms&&!B.e.some(x=>x.t===last.t)){
       const c=cfg(),m=S.m&&c.src===src&&c.tf===tf&&c.h===h&&S.closed.length===cl.length&&S.closed.at(-1).t===last.t?S.m:walk(cl,h,tf),p=m.p.at(-1),q=band(last.c,m.w80.at(-1),p),st=reading(cl,m.atr).at(-1).st,sd=p>=.5?1:-1,L=levels(last.c,sd,m.w80.at(-1));
       B.e.push({t:last.t,p:+p.toFixed(4),c:last.c,sl:r2(L.sl),tp:r2(L.tp),tr:st,lo:r2(q.lo),hi:r2(q.hi),a:src==='paxg'&&matched?+adj.toFixed(6):undefined,r:sd===st?null:'wait'});ch=true}
     // Older results are folded into running totals so storage never fills up.
@@ -388,14 +424,14 @@ const pause=()=>new Promise(r=>setTimeout(r,30));
 async function recorder(){
   const id=run,{src,tf:cur}=cfg();if(busy||src==='demo'||Date.now()<nextTry||!S.closed.length)return;busy=true;
   try{for(const tf of bgTfs()){
-    if(id!==run)return;const ms=MS[tf],now=Date.now(),due=Math.floor((now-3000)/ms)*ms-ms;let g=BG[tf];
+    if(id!==run)return;const ms=MS[tf],now=Date.now(),due=lastBar(Math.floor((now-3000)/ms)*ms-ms,tf);let g=BG[tf];
     if(src==='xau'){if(S.closed.at(-1).t!==g?.done){record(src,tf,S.closed);BG[tf]={done:S.closed.at(-1).t};renderLog()}continue}
     if(g&&g.bars.at(-1).t>=due)continue;
     const miss=g?Math.ceil((now-g.bars.at(-1).t)/ms)+2:1e9;let nw;
     if(!g&&tf===cur&&S.closed.length>WARM&&S.closed.at(-1).t>=due)nw=S.closed;
-    else nw=miss<=1000?kl(await getJSON(`${REST}&interval=${tf}&limit=${miss}`)):await loadPaxg(tf,9);
+    else nw=miss<=1000?kl(await getJSON(`${REST}&interval=${tf}&limit=${miss}`)):await loadPaxg(tf,12);
     if(id!==run)return;
-    const m=new Map((g&&miss<=1000?g.bars:[]).map(b=>[b.t,b]));for(const b of nw)if(b.t+ms<=Date.now())m.set(b.t,b);
+    const m=new Map((g&&miss<=1000?g.bars:[]).map(b=>[b.t,b]));for(const b of nw)if(b.t+ms<=Date.now()&&barOpen(b.t,tf))m.set(b.t,b);
     g=BG[tf]={bars:[...m.values()].sort((a,b)=>a.t-b.t).slice(-9000)};if(!g.bars.length){delete BG[tf];continue}
     if(tf===cur&&miss<=1000){merge(g.bars.slice(-miss));update()}
     await pause();if(id!==run)return;record(src,tf,g.bars);renderLog();await pause();
@@ -417,14 +453,14 @@ let per=store.get('per',4),custom=store.get('custom',null);if(!PER[per])per=4;
 function span(){const w=PER[per][1],now=Date.now();if(w>0)return[now-w,now];if(!w)return[0,1/0];const a=Date.parse($('cf').value),b=Date.parse($('ct').value);return[a||0,b||now]}
 // Count finished predictions for one setup whose result arrived between a and b.
 function count(tf,h,a,b){
-  const o={n:0,ok:0,rn:0,rin:0},ms=MS[tf],end=ms*(h+1),add=(r,i)=>{o.rn++;if(i)o.rin++;if(r){o.n++;if(r>0)o.ok++}};
+  const o={n:0,ok:0,rn:0,rin:0},ms=MS[tf],end=t=>dueAt(t,tf,h),add=(r,i)=>{o.rn++;if(i)o.rin++;if(r){o.n++;if(r>0)o.ok++}};
   if(cloudOn()){const S=cloud.setups[tf+'|'+h],H=S&&S.hist,mine=new Map(((LOG[kf('paxg',tf,h)]||{}).e||[]).filter(x=>typeof x.r==='number').map(x=>[x.t,x]));if(b===1/0)b=Date.now();
     const code=i=>{const q=H&&i>=0&&i<H.s.length?H.s.charCodeAt(i)-97:-1;return q>=0&&q<6?q:-1};
-    if(H)for(let i=Math.min(H.s.length-1,Math.floor((b-end-H.t0)/ms));i>=0&&H.t0+i*ms+end>=a;i--){const q=code(i);if(q>=0)add(q<2?1:q<4?-1:0,q%2===0)}
-    for(const x of mine.values()){const t=x.t+end;if(t>=a&&t<=b&&(!H||code(Math.round((x.t-H.t0)/ms))<0))add(x.r,x.in)}
+    if(H)for(let i=H.s.length-1;i>=0;i--){const q=code(i);if(q<0)continue;const t=end(H.t0+i*ms);if(t<a)break;if(t<=b)add(q<2?1:q<4?-1:0,q%2===0)}
+    for(const x of mine.values()){const t=end(x.t);if(t>=a&&t<=b&&(!H||code(Math.round((x.t-H.t0)/ms))<0))add(x.r,x.in)}
     return o}
   const B=LOG[kf(cfg().src,tf,h)];if(!B)return o;if(b===1/0){const t=tally(B);return{...o,...t}}
-  for(const x of B.e)if(typeof x.r==='number'){const t=x.t+end;if(t>=a&&t<=b)add(x.r,x.in)}
+  for(const x of B.e)if(typeof x.r==='number'){const t=end(x.t);if(t>=a&&t<=b)add(x.r,x.in)}
   return o;
 }
 function renderCloud(){
@@ -433,7 +469,7 @@ function renderCloud(){
   const[a,b]=span(),R=Object.keys(MS).flatMap(tf=>HS.map(h=>({tf,h,...count(tf,h,a,b),S:on?cloud.setups[tf+'|'+h]:null}))),me=R.find(x=>x.tf===c.tf&&x.h===c.h),T=R.reduce((s,x)=>({n:s.n+x.n,ok:s.ok+x.ok}),{n:0,ok:0});
   const put=(id,x)=>{$(id).textContent=x.n?pc(x.ok/x.n):'No results';$(id+'n').textContent=x.n?`${x.ok.toLocaleString()} of ${x.n.toLocaleString()} right`:''};
   $('a1l').textContent=`${c.tf} candles, ${c.h} ahead`;put('a1',me);put('a2',T);
-  const bad=PER[per][1]===-1&&b<=a,soon=(MS[c.tf]*(c.h+1));
+  const bad=PER[per][1]===-1&&b<=a;
   $('anote').textContent=bad?'The end must be after the start.':!me.n&&!T.n?'No live prediction has finished in this period yet.':!me.n&&b-a<MS[c.tf]?`${c.tf} candles finish less often than this period. Choose a longer one.`:me.n/me.h<30?'Too few live results for this setup to mean much yet.':'';
   const cand=R.filter(x=>x.n/x.h>=30).sort((p,q)=>q.ok/q.n-p.ok/p.n),best=cand[0]&&cand[0].ok/cand[0].n>.5?cand[0]:null;
   $('ctab').innerHTML=`<tr><th>Candle</th><th>Ahead</th><th>Right</th><th>Scored</th><th>In range</th></tr>`+R.map(x=>`<tr data-tf="${x.tf}" data-h="${x.h}" style="cursor:pointer${x===me?';background:var(--cone);font-weight:650':''}"><td><button type="button" class="pickb">${x.tf}</button></td><td>${x.h}</td><td>${x===best?'★ ':''}${x.n?pc(x.ok/x.n):'-'}</td><td>${x.n}</td><td>${x.rn?pc(x.rin/x.rn):'-'}</td></tr>`).join('');
@@ -453,6 +489,7 @@ const runSay=t=>$('runmsg').textContent=t;
 function ghHead(extra){const k=store.get('ghkey','');return{Accept:'application/vnd.github+json',...(k?{Authorization:'Bearer '+k}:{}),...extra}}
 function runUI(){if(!REPO)return;$('runbox').hidden=false;const k=!!store.get('ghkey','');$('runset').textContent=k?'Token settings':'One-tap setup';$('runforget').hidden=!k}
 async function runNow(){
+  if(shut())return runSay(`Market closed. Nothing to predict until ${opens()}.`);
   if(!store.get('ghkey','')){window.open(`https://github.com/${REPO}/actions/workflows/predict.yml`,'_blank','noopener');runSay('On the GitHub page, tap Run workflow, then the green button. Results show here within about 5 minutes.');return}
   const b=$('runb'),t0=Date.now();b.disabled=true;runSay('Starting the job');
   try{
@@ -482,6 +519,7 @@ function recLine(){
   if(!saveOk)return $('rec').textContent='This browser is blocking storage, so predictions will be lost when you close the page.';
   let n=0;for(const k in LOG)if(k.split('|')[1]===c.src){const B=LOG[k];n+=B.n+B.e.length}
   const T=bgTfs(),ready=T.filter(t=>BG[t]).length;if(!S.closed.length||ready<T.length)return $('rec').textContent=`Starting up, ${ready} of ${T.length} candle sizes ready. ${n.toLocaleString()} saved.`;
+  if(shut())return $('rec').textContent=`Paused, market closed. Predictions start again on ${opens()}. ${n.toLocaleString()} saved.`;
   const w=Math.min(...T.map(t=>MS[t]-Date.now()%MS[t]));$('rec').textContent=`Recording. Next prediction in ${Math.floor(w/6e4)}:${String(Math.floor(w/1e3)%60).padStart(2,'0')}. ${n.toLocaleString()} saved.`;
 }
 const side=(s,p)=>`<span class="${s>0?'buy':'sell'}">${s>0?'▲ BUY':'▼ SELL'}${p?' '+pc(p):''}</span>`;
@@ -490,9 +528,9 @@ const ended=x=>x.why==='tp'?mark(1)+' Hit take profit':x.why==='sl'?mark(-1)+' H
 // One table for both the 24/7 record and predictions saved in this browser.
 function listRows(E,c,n){return'<tr><th>Candle</th><th>Call</th><th>Result</th><th>Entry price</th><th>Closing price</th><th>Stop loss</th><th>Take profit</th><th>Lowest reached</th><th>Highest reached</th></tr>'+E.slice(-n).reverse().map(x=>{const k=x.a??A(),g=v=>f2(v*k);
   if(x.r==='wait')return`<tr class="mut"><td>${when(x.t)}</td><td>WAIT</td><td>${x.p>=.5?'Leaned up':'Leaned down'}, ${x.tr?'trend '+(x.tr>0?'up':'down'):'no trend'}</td><td>${g(x.c)}</td>${'<td>-</td>'.repeat(5)}</tr>`;
-  return`<tr><td>${when(x.t)}</td><td>${side(x.p>=.5?1:-1,Math.max(x.p,1-x.p))}</td><td>${x.why?ended(x):x.r==='lost'?'not scored':'waiting'}</td><td>${g(x.c)}</td><td>${x.why?g(x.x):'due '+when(x.t+MS[c.tf]*(c.h+1))}</td><td>${g(x.sl)}</td><td>${g(x.tp)}</td><td>${x.mn?g(x.mn):'-'}</td><td>${x.mx?g(x.mx):'-'}</td></tr>`}).join('')}
+  return`<tr><td>${when(x.t)}</td><td>${side(x.p>=.5?1:-1,Math.max(x.p,1-x.p))}</td><td>${x.why?ended(x):x.r==='lost'?'not scored':'waiting'}</td><td>${g(x.c)}</td><td>${x.why?g(x.x):'due '+when(dueAt(x.t,c.tf,c.h))}</td><td>${g(x.sl)}</td><td>${g(x.tp)}</td><td>${x.mn?g(x.mn):'-'}</td><td>${x.mx?g(x.mx):'-'}</td></tr>`}).join('')}
 const row=(a,b)=>`<dt>${a}</dt><dd>${b}</dd>`;
-function posLine(px){const o=S.bot.open;$('pos').textContent=o?`Open paper ${o.s>0?'buy':'sell'} from $${f2(o.en*A())}, stop loss $${f2(o.stop*A())}, take profit $${f2(o.tp*A())}, now ${usd(o.s*(px-o.en*A())-cfg().cost)}/oz after cost`:S.bot.pend?`New paper ${S.bot.pend>0?'buy':'sell'} at the current candle's open`:'No open trade. Waiting for a strong enough call that agrees with the trend.'}
+function posLine(px){const o=S.bot.open,X=shut();$('pos').textContent=X&&!o?'Market closed. No new trades until gold opens.':o?(X?'Paused while the market is closed. ':'')+`Open paper ${o.s>0?'buy':'sell'} from $${f2(o.en*A())}, stop loss $${f2(o.stop*A())}, take profit $${f2(o.tp*A())}, now ${usd(o.s*(px-o.en*A())-cfg().cost)}/oz after cost`:S.bot.pend?`New paper ${S.bot.pend>0?'buy':'sell'} at the current candle's open`:'No open trade. Waiting for a strong enough call that agrees with the trend.'}
 function renderTrend(){
   const c=cfg(),m=S.m,b=S.closed;if(!m||!S.tr){$('tcall').textContent='Waiting for data';for(const i of['tinfo','tsig','tck'])$(i).textContent='';return}
   const i=b.length-1,t=S.tr[i],ago=i-t.since,call=m.p[i]>=.5?1:-1;
@@ -511,15 +549,17 @@ function renderTrend(){
     +(now?`<div style="margin-top:8px">${side(now.p.s)} setup: entry price $${f2(now.p.en*A())}, stop loss $${f2(now.p.sl*A())}, take profit $${f2(now.p.tp*A())}</div>`:'')
     +(c.tf==='5m'||c.tf==='15m'?'<div class="mut" style="margin-top:4px">The guide warns that these patterns give many false signals on small timeframes. Prefer 1h or higher.</div>':'');
 }
-function render(){
+const opens=()=>new Date(nextOpen(Date.now())).toLocaleString([],{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
+function banner(){const x=shut();$('mc').hidden=!x;if(x)$('mcw').textContent=`${closedWhy(Date.now())}. No predictions are made until gold opens again on ${opens()}, your time.`}
+function render(){banner();
   const c=cfg(),m=S.m;
   if(!m){$('call').textContent=S.bars.length?'Not enough history yet':'Waiting for data';renderTrend();for(const i of['rng','cwhy','edge','pu','pd','stats','bot','bnet','bhold','pos','botn'])$(i).textContent='';$('edge').style.display='none';$('pb').style.width='50%';draw();return}
   const i=S.closed.length-1,p=m.p[i],b=S.closed[i],q=band(b.c*A(),m.w80[i],p),up=p>=.5,cf=Math.max(p,1-p),s=S.sc;
-  const go=m.call[i],T=S.tr[i];$('call').innerHTML=go?side(go,cf):'WAIT';
+  const go=m.call[i],T=S.tr[i];const X=shut();$('call').innerHTML=X?'Market closed':go?side(go,cf):'WAIT';
   $('cwhy').textContent=go?`Forecast and trend both point ${go>0?'up':'down'}.${cf<.52?' The forecast is very weak, close to 50/50.':''}`:T.st?`The forecast leans ${up?'up':'down'} but the trend is ${T.st>0?'up':'down'}.`:'There is no clear trend yet.';
-  $('rng').textContent=`${go?`Stop loss $${f2(b.c*A()*(1-go*m.w80[i]))}, take profit $${f2(b.c*A()*(1+go*m.w80[i]))}. `:''}By ${when(b.t+MS[c.tf]*(c.h+1))}: likely $${f2(q.lo)} to $${f2(q.hi)} (80% range), centred on $${f2(q.mid)}`;
+  $('rng').textContent=`${go?`Stop loss $${f2(b.c*A()*(1-go*m.w80[i]))}, take profit $${f2(b.c*A()*(1+go*m.w80[i]))}. `:''}By ${when(dueAt(b.t,c.tf,c.h))}: likely $${f2(q.lo)} to $${f2(q.hi)} (80% range), centred on $${f2(q.mid)}`;
   $('pb').style.width=p*100+'%';$('pu').textContent='Up '+pc(p);$('pd').textContent='Down '+pc(1-p);
-  const E=$('edge');E.style.display='block';E.className=s.edge?'ok':'';
+  const E=$('edge');E.style.display=X?'none':'block';$('pbw').hidden=$('pbe').hidden=X;if(X){$('cwhy').textContent='No prediction while gold is not trading.';$('rng').textContent='Next prediction after the first candle closes, from '+opens()+'.'}E.className=s.edge?'ok':'';
   E.textContent=s.edge?'On this history the model beat the simple guess by more than luck usually explains. Check that it still holds in the live log.':'No proven edge with these settings. Past accuracy is not reliably better than always guessing the more common direction, so do not trade on this.';
   $('stats').innerHTML=row('Calls right',pc(s.acc))+row('Plausible range (95%)',pc(s.lo)+' to '+pc(s.hi))+row('Always guessing one way',pc(s.base))+row('80% range contained price',pc(s.cov))+row('Forecasts checked',s.n.toLocaleString());
   const B=S.bot;$('botn').textContent=`Pretend trades of 1 oz, replayed from ${when(S.closed[WARM].t)}. Trades only when the forecast agrees with the trend and reaches your confidence setting. Closes after ${c.h} candle${c.h>1?'s':''} or at its stop loss or take profit, placed at the edges of the 80% range.`;
@@ -537,7 +577,7 @@ function draw(){
   if(S.bars.length){
     const R=62,B=20,fut=c.h+1,step=Math.max(6,Math.min(9,w/70)),n=Math.max(10,Math.floor((w-R)/step)-fut),v=S.bars.slice(-n).map(b=>({t:b.t,o:b.o*A(),h:b.h*A(),l:b.l*A(),c:b.c*A()})),x=i=>(i+.5)*step;
     {const b=v.at(-1),P=px();b.c=P;b.h=Math.max(b.h,P);b.l=Math.min(b.l,P)}
-    const ci=S.closed.length-1,fc=S.m?band(S.closed[ci].c*A(),S.m.w80[ci],S.m.p[ci]):null;
+    const ci=S.closed.length-1,fc=S.m&&!shut()?band(S.closed[ci].c*A(),S.m.w80[ci],S.m.p[ci]):null;
     let lo=Math.min(...v.map(b=>b.l),fc?fc.lo:1e9),hi=Math.max(...v.map(b=>b.h),fc?fc.hi:0);const pd=(hi-lo)*.07||1;lo-=pd;hi+=pd;
     const y=p=>8+(hi-p)/(hi-lo)*(h-B-8);g.textBaseline='middle';
     for(const t of ticks(lo,hi,5)){g.strokeStyle=C.grid;g.beginPath();g.moveTo(0,y(t));g.lineTo(w-R,y(t));g.stroke();g.fillStyle=C.mut;g.fillText(t.toFixed(hi-lo<8?2:0),w-R+6,y(t))}
@@ -574,7 +614,7 @@ let wl=null,wantWake=false;async function wake(){try{wl=await navigator.wakeLock
 if('wakeLock'in navigator){$('wake').hidden=false;$('wake').onclick=()=>{wantWake=!wantWake;if(wantWake)wake();else{wl?.release();$('wake').textContent='Keep screen on'}}}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(wantWake)wake();nextTry=0;loadCloud();recorder();getSpot()});
 addEventListener('storage',e=>{if(e.key===LK){loadLogFresh();renderLog()}});
-loadLog();upgrade();saveLog();setInterval(()=>{recLine();$('recc').textContent=cloudOn()?'This page while open: '+$('rec').textContent:''},1000);setInterval(recorder,3000);loadCloud();setInterval(()=>{if(!document.hidden&&PER[per][1]>0)renderCloud()},30000);setInterval(()=>{if(!document.hidden)loadCloud()},120000);try{navigator.storage?.persist?.()}catch{}
+loadLog();upgrade();if(!store.get('hours',0)){for(const k in LOG){const[,src,tf]=k.split('|');LOG[k].e=LOG[k].e.filter(x=>barOpen(x.t,tf)&&marketOpen(x.t+MS[tf]));for(const x of LOG[k].e)if(typeof x.r==='number'){x.r=null;for(const q of['why','x','z','in','f','mn','mx'])delete x[q]}}store.set('hours',1)}saveLog();setInterval(()=>{recLine();banner();$('recc').textContent=cloudOn()?'This page while open: '+$('rec').textContent:''},1000);setInterval(recorder,3000);loadCloud();setInterval(()=>{if(!document.hidden&&PER[per][1]>0)renderCloud()},30000);setInterval(()=>{if(!document.hidden)loadCloud()},120000);try{navigator.storage?.persist?.()}catch{}
 const old=store.get('cfg',null);if(old)for(const i of['src','tf','h','th','cost'])if(old[i]!==undefined){$(i).value=old[i];if(!$(i).value)$(i).value=i==='th'?'0.52':$(i).options?.[0].value}
 $('key').value=store.get('key','');start();
 </script></body></html>
